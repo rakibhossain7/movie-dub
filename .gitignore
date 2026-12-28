@@ -1,0 +1,10 @@
+out/
+models/
+dist/
+__pycache__/
+*.log
+*.mkv
+*.mp4
+*.srt
+.DS_Store
+*.command
