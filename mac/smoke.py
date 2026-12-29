@@ -7,7 +7,7 @@ sys.path.insert(0, sys.argv[1])
 import app as movie_dub
 
 DATA = movie_dub.DATA
-TEXT = "Good morning. The train to the city leaves at nine. Please bring your ticket with you. I will wait near the old bridge."
+TEXT = "Good morning. The train to the city leaves at nine. Please bring your ticket with you. I will wait near the old bridge. We can have some tea when we arrive, and then walk home together before it gets dark."
 
 def log():
     return (DATA / "app.log").read_text(errors="replace")[-5000:]
