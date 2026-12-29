@@ -20,10 +20,14 @@ def clean(segments, duration):
     return lines
 
 def listen_windows(audio, language):
+    import numpy as np
     from faster_whisper import WhisperModel
+    # dub.py hands over 16 kHz mono; reading it here avoids faster-whisper's decoder, which newer PyAV breaks
+    with wave.open(audio) as w:
+        sound = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
     # shortcut: CPU only, so it runs on any PC; add CUDA if someone with a GPU finds it too slow
     model = WhisperModel("large-v3", device="cpu", compute_type="int8")
-    found, _ = model.transcribe(audio, task="translate", language=language or None, beam_size=1,
+    found, _ = model.transcribe(sound, task="translate", language=language or None, beam_size=1,
                                 condition_on_previous_text=False)
     return [{"start": s.start, "end": s.end, "text": s.text} for s in found]
 
