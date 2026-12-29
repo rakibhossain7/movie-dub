@@ -11,13 +11,16 @@ import numpy as np
 
 SR = 44100
 SAME_VOICE, CLEAR = 0.4, 1.0  # speaker similarity to merge; seconds a line needs to define a speaker
-MAN, WOMAN = 165, 260  # a line pitched clearly below/above these never shares a voice with the other sex
+MAN, WOMAN = 165, 260  # pitch limits, used only for a line the voice model could not judge
 CHUNK, HOLD = 300.0, 15.0  # seconds per piece; lines near the end of a piece wait for the next one
 TEXT_MODEL = "gemini-3.8-flash"  # translation only; the voices run on this Mac, free
 PRICES = {TEXT_MODEL: (0.75, 3.75)}  # USD per 1M tokens in, out; doubles 2027
 VOICES = {"male": ["am_michael", "am_fenrir", "am_puck", "bm_george"],
           "female": ["af_heart", "af_bella", "bf_emma", "af_nicole"]}
 MODEL_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
+GENDER_URL = ("https://huggingface.co/JaesungHuh/voice-gender-classifier/resolve/"
+              "db1222153bd60337e900be22add7af180452adc0/model.safetensors")
+GENDER_SHA256 = "2d8e0be1fdf159d60d5087416e6f6277c5e30ce9e33a61c767a9a409e6c503c5"
 PROMPT = """The LAST audio file is part of a film's voice track. List every SPOKEN line in it that is not
 in English, Bangla or Hindi/Hinglish. Skip singing. Translate each into natural spoken English that
 takes about as long to say as the original. start and end are "MM:SS.s" from the start of that file.
@@ -268,8 +271,11 @@ def voice_by_pitch(hz):
             return voice
     return "af_bella"
 
-def sex(hz):
-    """'m' or 'f' when the pitch leaves no doubt, else None."""
+def sex(x):
+    """'m' or 'f' when a line leaves no doubt, else None. The voice model's word beats pitch."""
+    pf, hz = x.get("pf"), x["hz"]
+    if pf is not None:
+        return "f" if pf > 0.8 else "m" if pf < 0.2 else None
     return "m" if hz and hz < MAN else "f" if hz and hz > WOMAN else None
 
 def clash(a, b):
@@ -278,7 +284,7 @@ def clash(a, b):
 def group_speakers(groups, lines):
     """Give each line a speaker. Lines carry a unit vector e, seconds dur and hz (or None).
     groups = speakers heard earlier in the film; new ones are added and all are updated."""
-    new = [{"sum": x["e"] * x["dur"], "lines": [x], "old": None, "sex": sex(x["hz"])}
+    new = [{"sum": x["e"] * x["dur"], "lines": [x], "old": None, "sex": sex(x)}
            for x in lines if x["dur"] >= CLEAR or not groups]
     sets = [{"sum": np.array(g["sum"]), "lines": [], "old": g, "sex": g["voice"] and g["voice"][1]}
             for g in groups] + new
@@ -308,9 +314,9 @@ def group_speakers(groups, lines):
             x["who"] = g
     for x in lines:  # short lines join whoever they sound most like
         if "who" not in x:
-            fit = [g for g in groups if not clash(sex(x["hz"]), g["voice"][1] if g["voice"] else g.get("sex"))]
+            fit = [g for g in groups if not clash(sex(x), g["voice"][1] if g["voice"] else g.get("sex"))]
             if not fit:
-                fit = [{"hz": [], "voice": None, "sex": sex(x["hz"]), "sum": (x["e"] * x["dur"]).tolist()}]
+                fit = [{"hz": [], "voice": None, "sex": sex(x), "sum": (x["e"] * x["dur"]).tolist()}]
                 groups += fit
             x["who"] = max(fit, key=lambda g: float(x["e"] @ np.array(g["sum"]) / np.linalg.norm(g["sum"])))
         if x["hz"]:
@@ -322,6 +328,9 @@ def group_speakers(groups, lines):
             hz = min(hz, 169) if g.get("sex") == "m" else max(hz, 170) if g.get("sex") == "f" else hz
             g["voice"] = voice_by_pitch(hz)
         x["voice"] = g["voice"] or "am_michael"
+        sure = sex(x) if x.get("pf") is not None else None
+        if sure and x["voice"][1] != sure:  # its speaker was settled before anyone was sure
+            x["voice"] = "af_heart" if sure == "f" else "am_michael"
 
 def embed(extractor, audio):
     stream = extractor.create_stream()
@@ -339,6 +348,27 @@ def load_speaker_model():
         subprocess.run(["curl", "-fL", "--progress-bar", "-o", f"{f}.tmp", SPEAKER_URL], check=True)
         os.replace(f"{f}.tmp", f)
     return sherpa_onnx.SpeakerEmbeddingExtractor(sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(f), num_threads=4))
+
+def load_gender_model():
+    f = DATA / "models" / "gender.safetensors"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    if not f.exists():
+        print("Downloading the voice sorter, only once")
+        subprocess.run(["curl", "-fL", "--progress-bar", "-o", f"{f}.tmp", GENDER_URL], check=True)
+        if hashlib.sha256(Path(f"{f}.tmp").read_bytes()).hexdigest() != GENDER_SHA256:
+            sys.exit("The voice sorter download does not match its expected contents.")
+        os.replace(f"{f}.tmp", f)
+    return f
+
+def woman_odds(work, audio, spans):
+    """For each (start, end) in a 16 kHz mono file: chance it is a woman, or None."""
+    save_json(work / "spans.json", spans)
+    subprocess.run([os.environ.get("UV") or "uv", "tool", "run", "--python", "3.11", "--with", "torch<2.1",
+                    "--with", "torchaudio<2.1", "--with", "numpy<2", "--with", "safetensors", "--with", "huggingface_hub",
+                    "--exclude-newer", "2026-12-24T00:00:00Z", "--from", "python", "python", "-B",
+                    str(HERE / "gender.py"), str(audio), str(work / "spans.json"), str(load_gender_model()),
+                    str(work / "odds.json")], check=True)
+    return load_json(work / "odds.json", [])
 
 def separate(audio, folder):
     subprocess.run([os.environ.get("UV") or "uv", "tool", "run", "--python", "3.11", "--with", "torch<2.1", "--with", "torchaudio<2.1",
@@ -403,6 +433,8 @@ def dub_piece(get_gemini, subtitles, speaker_id, speaker_model, work, movie, tra
             x["dur"] = x["end"] - x["start"]
             x["e"] = embed(speaker_id, voice16[int(x["start"] * 16000):int(x["end"] * 16000)])
             x["hz"] = pitch(vocals[int(x["start"] * SR):int(x["end"] * SR)])
+        for x, pf in zip(lines, woman_odds(work, work / "vocals16.wav", [(x["start"], x["end"]) for x in lines])):
+            x["pf"] = pf
         groups = load_json(work / "speakers.json", [])
         group_speakers(groups, lines)
         for x in lines:
@@ -483,6 +515,9 @@ def setup():
     # faint noise: the separator crashes on pure silence
     write(folder / "quiet.wav", np.random.default_rng(0).normal(0, 0.01, (SR * 10, 2)).astype(np.float32))
     separate(folder / "quiet.wav", folder / "sep")
+    print("Getting the voice sorter", flush=True)
+    ff("-i", folder / "quiet.wav", "-ac", "1", "-ar", "16000", folder / "quiet16.wav")
+    woman_odds(folder, folder / "quiet16.wav", [(0, 1)])
     shutil.rmtree(folder)
 
 def main():
@@ -623,6 +658,14 @@ def selftest():
     man = [v(0, 120), v(0, 110, 0.4)]  # sounds like her to the model, but the pitch says otherwise
     group_speakers(groups, man)
     assert all(x["voice"].startswith("am") for x in man), "a man never gets a woman's voice"
+    groups = []
+    group_speakers(groups, [{**v(0, 120), "pf": 0.01}])
+    low = [{**v(0, 140), "pf": 0.99}]  # a low-pitched woman: the model knows, pitch cannot
+    group_speakers(groups, low)
+    assert low[0]["voice"].startswith("af"), low[0]["voice"]
+    high = [{**v(0, 250), "pf": 0.01}]  # an excited man keeps a man's voice
+    group_speakers(groups, high)
+    assert high[0]["voice"].startswith("am"), high[0]["voice"]
     print("selftest ok")
 
 if __name__ == "__main__":

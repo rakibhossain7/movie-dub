@@ -1,11 +1,12 @@
 # /// script
 # requires-python = "==3.11.*"
+# dependencies = ["pywebview==6.2.1"]
+# [tool.uv]
+# exclude-newer = "2026-12-24T00:00:00Z"
 # ///
 """The Movie Dub window. The dubbing itself is dub.py, run as a separate process."""
-import hashlib, json, os, queue, re, signal, subprocess, threading, zipfile
+import hashlib, json, os, queue, re, signal, subprocess, threading, time, zipfile
 from pathlib import Path
-import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
 
 HERE = Path(__file__).parent
 DATA = Path(os.environ.get("MOVIEDUB_HOME") or Path.home() / "Library/Application Support/MovieDub")
@@ -44,88 +45,115 @@ def friendly(line):
         return line.strip(), None
     return None, None
 
+TILES = ("LENGTH", "SPOKEN IN", "SUBTITLES", "TIME NEEDED")
+LANGUAGES = {"kor": "Korean", "jpn": "Japanese", "hin": "Hindi", "ben": "Bengali", "chi": "Chinese", "zho": "Chinese",
+             "spa": "Spanish", "fre": "French", "fra": "French", "eng": "English", "und": "Unknown"}
+STEPS = ("Read the film", "Dub", "Save")
+
+def step_of(line):
+    """Which of STEPS a line of engine output belongs to, or None."""
+    if line.startswith("Joining"):
+        return 2
+    if line.startswith(("At minute", "  Separating", "  Working out", "  Making", "  Translating")):
+        return 1
+    if line.startswith(("Listening", "Using ")):
+        return 0
+    return None
+
+def clock(seconds):
+    m = max(int(round(seconds / 60)), 1)
+    return f"{m // 60} h {m % 60:02} min" if m >= 60 else f"{m} min"
+
+def describe(info, size, sidecar):
+    """The four TILES values and one sentence about a chosen film, from ffprobe's answer."""
+    streams = info.get("streams", [])
+    seconds = float(info.get("format", {}).get("duration", 0))
+    spoken = [x.get("tags", {}).get("language", "und") for x in streams if x.get("codec_type") == "audio"]
+    english = sidecar or any(x.get("codec_type") == "subtitle" and x.get("tags", {}).get("language") == "eng"
+                             and x.get("codec_name") not in ("hdmv_pgs_subtitle", "dvd_subtitle") for x in streams)
+    # shortcut: rates measured on one 8 GB M1; learn them per Mac if the guess is often far off
+    values = (clock(seconds), LANGUAGES.get(spoken[0], spoken[0]) if spoken else "No sound",
+              "English" if english else "No English", "≈ " + clock(seconds * (1.1 if english else 3.3)))
+    note = ("Uses the film's English subtitles." if english
+            else "No English subtitles, so it translates first. That takes longer.")
+    return values, f"{note}  {size / 1e9:.1f} GB"
+
 class App:
-    def __init__(self, root):
-        self.root, self.movie, self.result, self.proc, self.stopped = root, None, None, None, False
-        self.events = queue.Queue()
-        root.title("Movie Dub")
-        root.resizable(False, False)
-        f = ttk.Frame(root, padding=20)
-        f.grid()
-        self.choose = ttk.Button(f, text="Choose film…", command=self.pick)
-        self.choose.grid(row=0, column=0, sticky="w")
-        ttk.Button(f, text="Settings…", command=self.edit_settings).grid(row=0, column=2, sticky="e")
-        self.name = ttk.Label(f, text="No film chosen", wraplength=420)
-        self.name.grid(row=1, column=0, columnspan=3, sticky="w", pady=(8, 12))
-        self.test = ttk.Button(f, text="Test 10 minutes", command=lambda: self.dub("test"))
-        self.test.grid(row=2, column=0, sticky="w")
-        at = ttk.Frame(f)
-        at.grid(row=2, column=1)
-        ttk.Label(at, text="start at").grid(row=0, column=0, padx=4)
-        self.start = ttk.Entry(at, width=9)
-        self.start.insert(0, "00:10:00")
-        self.start.grid(row=0, column=1)
-        self.full = ttk.Button(f, text="Whole movie", command=lambda: self.dub("full"))
-        self.full.grid(row=2, column=2, sticky="e")
-        self.bar = ttk.Progressbar(f, length=420, maximum=100)
-        self.bar.grid(row=3, column=0, columnspan=3, pady=12)
-        self.status = ttk.Label(f, text="", wraplength=420)
-        self.status.grid(row=4, column=0, columnspan=3, sticky="w")
-        self.stop_button = ttk.Button(f, text="Stop", command=self.stop, state="disabled")
-        self.stop_button.grid(row=5, column=0, sticky="w", pady=(12, 0))
-        self.open = ttk.Button(f, text="Open film", command=self.open_film, state="disabled")
-        self.open.grid(row=5, column=1, pady=(12, 0))
-        self.show = ttk.Button(f, text="Show in Finder", state="disabled",
-                               command=lambda: subprocess.run(["open", "-R", self.result]))
-        self.show.grid(row=5, column=2, sticky="e", pady=(12, 0))
-        root.protocol("WM_DELETE_WINDOW", self.close)
-        root.after(100, self.poll)
-        if (DATA / "ready").exists():
-            self.idle("Ready.")
-        else:
-            self.run_setup()
+    """What the window can ask for. ui.html reads state() a few times a second and draws it."""
+    # names start with _ so pywebview does not expose them to the page
+    def __init__(self):
+        self._window, self._movie, self._result, self._proc, self._stopped = None, None, None, None, False
+        self._running, self._status, self._percent, self._step = False, "", None, None
+        self._began = self._first = self._took = None
+        self._values, self._note = None, ""
 
-    def busy(self, message):
-        for b in (self.choose, self.test, self.full, self.open, self.show):
-            b["state"] = "disabled"
-        self.stop_button["state"] = "normal"
-        self.status["text"] = message
+    def state(self):
+        screen = "work" if self._running or self._result else "ready" if self._movie else "start"
+        timing = f"Took {clock(self._took)}" if self._took else ""
+        if self._running and self._began:
+            timing = f"Running for {clock(time.time() - self._began)}"
+            if self._first and self._percent is not None:
+                when, percent = self._first
+                if self._percent > percent:  # pace since the first part, so resumed parts do not flatter it
+                    left = (time.time() - when) * (100 - self._percent) / (self._percent - percent)
+                    timing += f"  ·  about {clock(left)} left"
+        return {"screen": screen, "done": bool(self._result) and not self._running,
+                "name": Path(self._movie).name if self._movie else "", "tiles": self._values, "note": self._note,
+                "status": self._status, "percent": self._percent, "step": self._step, "timing": timing}
 
-    def idle(self, message):
-        self.choose["state"] = "normal"
-        self.test["state"] = self.full["state"] = "normal" if self.movie else "disabled"
-        self.stop_button["state"] = "disabled"
-        self.open["state"] = self.show["state"] = "normal" if self.result else "disabled"
-        self.bar.stop()
-        self.bar["mode"] = "determinate"
-        self.status["text"] = message
+    def choose(self):
+        if self._running:
+            return
+        import webview
+        picked = self._window.create_file_dialog(webview.FileDialog.OPEN)
+        if picked:
+            self._pick(str(picked[0]))
 
-    def pick(self):
-        path = filedialog.askopenfilename(title="Choose a film to dub")
-        if path:
-            self.movie, self.result = path, None
-            self.name["text"] = Path(path).name
-            self.bar["value"] = 0
-            self.idle("Ready.")
+    def _pick(self, path):
+        self._movie, self._result, self._status = path, None, ""
+        self._percent = self._step = self._took = None
+        self._values, self._note = None, "Reading the film…"
+        def target():
+            try:
+                out = subprocess.run([str(DATA / "bin" / "ffprobe"), "-v", "error", "-show_streams", "-show_format",
+                                      "-of", "json", path], capture_output=True, text=True, check=True).stdout
+                film = Path(path)
+                found = describe(json.loads(out), film.stat().st_size, film.with_suffix(".srt").exists())
+            except (OSError, ValueError, subprocess.CalledProcessError):
+                found = (None, "Could not read this file's details.")
+            if path == self._movie:
+                self._values, self._note = found
+        threading.Thread(target=target, daemon=True).start()
 
-    def spawn(self, args, log):
+    def _spawn(self, args, log):
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "MOVIEDUB_APP": "1", "MOVIEDUB_HOME": str(DATA),
                "DUB_TRANSLATOR": settings()["translator"]}
-        self.proc = subprocess.Popen(["caffeinate", "-i", UV, "run", "--script", str(HERE / "dub.py"), *args],
+        self._proc = subprocess.Popen(["caffeinate", "-i", UV, "run", "--script", str(HERE / "dub.py"), *args],
                                      env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)
         last = ""
-        for line in self.proc.stdout:  # text mode also splits progress bars at \r
+        for line in self._proc.stdout:  # text mode also splits progress bars at \r
             line = redact(line.rstrip())
             log.write(line + "\n")
             if line.startswith("RESULT: "):
-                self.events.put(("result", line[8:]))
+                self._result = line[8:]
             elif line:
                 last = line
-                self.events.put(("line", line))
-        return self.proc.wait(), last
+                self._progress(line)
+        return self._proc.wait(), last
 
-    def work(self, job, finished):
+    def _progress(self, line):
+        message, percent = friendly(line)
+        step = step_of(line)
+        if step is not None:
+            self._step = step
+        if percent is not None:
+            self._percent = percent
+            self._first = self._first or (time.time(), percent)
+        if message:
+            self._status = message
+
+    def _work(self, job, finished):
         """Run job(log) off the window's thread and report back."""
         def target():
             DATA.mkdir(parents=True, exist_ok=True)
@@ -135,19 +163,33 @@ class App:
                 except Exception as e:
                     code, last = 1, redact(str(e))
                     log.write(last + "\n")
-            self.events.put(("done", (code, last, finished)))
-        self.stopped = False
-        self.bar["mode"] = "indeterminate"
-        self.bar.start()
+            self._finish(code, last, finished)
+        self._stopped, self._running = False, True
         threading.Thread(target=target, daemon=True).start()
 
-    def run_setup(self):
-        self.busy("Setting up, one time only. This downloads a few large files…")
+    def _finish(self, code, last, finished):
+        self._proc = None
+        if self._stopped:
+            self._status = "Stopped. Finished parts are kept; run the same film again to continue."
+        elif code:
+            self._status = f"Something went wrong: {last}\nDetails are in {DATA / 'app.log'}"
+        elif finished == "setup":
+            (DATA / "ready").write_text("ok")
+            self._status = "Setup done."
+        else:
+            self._percent, self._step, self._took = 100, len(STEPS), time.time() - self._began
+            self._status = "Your dubbed film is saved next to the original."
+        if code or self._stopped:
+            self._result = None
+        self._running = False
+
+    def _setup(self):
+        self._status = "Setting up, one time only. This downloads a few large files…"
         def job(log):
             tools = DATA / "bin"
             tools.mkdir(exist_ok=True)
             for name, digest in SHA256.items():
-                self.events.put(("line", f"Downloading {name}"))
+                self._progress(f"Downloading {name}")
                 z = tools / f"{name}.zip"
                 subprocess.run(["curl", "-fsSL", "-o", str(z), BASE + z.name], check=True)
                 if not verified(z, digest):
@@ -157,86 +199,65 @@ class App:
                     archive.extract(name, tools)
                 (tools / name).chmod(0o755)
                 z.unlink()
-            return self.spawn(["--setup"], log)
-        self.work(job, "setup")
+            return self._spawn(["--setup"], log)
+        self._work(job, "setup")
 
-    def dub(self, mode):
-        start = self.start.get().strip() or "0"
-        if not re.fullmatch(r"(\d+:){0,2}\d+", start):
-            messagebox.showerror("Movie Dub", "Start time should look like 00:12:00.")
+    def dub(self, mode, start):
+        start = start.strip() or "0"
+        if self._running or not self._movie:
             return
-        self.result = None
-        self.busy("Starting…")
-        self.work(lambda log: self.spawn([self.movie, mode, start], log), "dub")
-
-    def poll(self):
-        while not self.events.empty():
-            kind, value = self.events.get()
-            if kind == "result":
-                self.result = value
-            elif kind == "line":
-                message, percent = friendly(value)
-                if percent is not None:
-                    self.bar.stop()
-                    self.bar["mode"] = "determinate"
-                    self.bar["value"] = percent
-                if message:
-                    self.status["text"] = message
-            else:
-                self.finish(*value)
-        self.root.after(100, self.poll)
-
-    def finish(self, code, last, finished):
-        self.proc = None
-        if self.stopped:
-            self.idle("Stopped. Finished parts are kept; run the same film again to continue.")
-        elif code:
-            self.idle(f"Something went wrong: {last}\nDetails are in {DATA / 'app.log'}")
-        elif finished == "setup":
-            (DATA / "ready").write_text("ok")
-            self.idle("Setup done. Choose a film.")
-        else:
-            self.bar["value"] = 100
-            self.idle("Done. Your dubbed film is saved next to the original.")
+        if mode not in ("test", "full") or not re.fullmatch(r"(\d+:){0,2}\d+", start):
+            self._status = "Start time should look like 00:12:00."
+            return
+        self._result = self._percent = self._first = self._took = None
+        self._began, self._step, self._status = time.time(), 0, "Starting…"
+        self._work(lambda log: self._spawn([self._movie, mode, start], log), "dub")
 
     def stop(self):
-        if self.proc and self.proc.poll() is None:
-            self.stopped = True
-            os.killpg(self.proc.pid, signal.SIGTERM)  # the engine and everything it started
+        if self._proc and self._proc.poll() is None:
+            self._stopped = True
+            os.killpg(self._proc.pid, signal.SIGTERM)  # the engine and everything it started
 
-    def close(self):
-        self.stop()
-        self.root.destroy()
+    def play(self):
+        if not Path("/Applications/VLC.app").exists():
+            self._status = "Install the free VLC player from videolan.org to watch the film."
+        elif self._result:
+            subprocess.run(["open", "-a", "VLC", self._result])
 
-    def open_film(self):
-        if Path("/Applications/VLC.app").exists():
-            subprocess.run(["open", "-a", "VLC", self.result])
-        else:
-            messagebox.showinfo("Movie Dub", "Install the free VLC player from videolan.org to watch the film.")
+    def reveal(self):
+        if self._result:
+            subprocess.run(["open", "-R", self._result])
 
-    def edit_settings(self):
-        w = tk.Toplevel(self.root, padx=20, pady=20)
-        w.title("Settings")
-        choice = tk.StringVar(value=settings()["translator"])
-        ttk.Label(w, text="For films without English subtitles, translate with:").grid(sticky="w")
-        ttk.Radiobutton(w, text="Whisper: free, on this Mac (about 3 GB the first time)", variable=choice,
-                        value="whisper").grid(sticky="w")
-        ttk.Radiobutton(w, text="Google Gemini: your own key; the film's speech is sent to Google", variable=choice,
-                        value="gemini").grid(sticky="w")
-        ttk.Label(w, text="Gemini key (leave empty to keep the saved one):").grid(sticky="w", pady=(10, 0))
-        key = ttk.Entry(w, show="•", width=48)
-        key.grid(sticky="w")
-        def save():
-            try:
-                if key.get().strip():
-                    save_key(key.get().strip())
-            except (ValueError, subprocess.CalledProcessError) as e:
-                messagebox.showerror("Movie Dub", str(e) if isinstance(e, ValueError) else "Could not save the key.")
-                return
-            DATA.mkdir(parents=True, exist_ok=True)
-            (DATA / "settings.json").write_text(json.dumps({"translator": choice.get()}))
-            w.destroy()
-        ttk.Button(w, text="Save", command=save).grid(sticky="e", pady=(12, 0))
+    def translator(self):
+        return settings()["translator"]
+
+    def save(self, translator, key):
+        """Returns a message to show, or an empty string when saved."""
+        try:
+            if key.strip():
+                save_key(key.strip())
+        except ValueError as e:
+            return str(e)
+        except subprocess.CalledProcessError:
+            return "Could not save the key."
+        DATA.mkdir(parents=True, exist_ok=True)
+        (DATA / "settings.json").write_text(json.dumps({"translator": "gemini" if translator == "gemini" else "whisper"}))
+        return ""
+
+def main():
+    import webview
+    from AppKit import NSApplication, NSImage
+    icon = HERE / "AppIcon.icns"
+    if icon.exists():  # the window belongs to Python, so the Dock needs telling
+        NSApplication.sharedApplication().setApplicationIconImage_(
+            NSImage.alloc().initWithContentsOfFile_(str(icon)))
+    app = App()
+    app._window = webview.create_window("Movie Dub", str(HERE / "ui.html"), js_api=app, width=640, height=540,
+                                        resizable=False, transparent=True, vibrancy=True)
+    app._window.events.closing += app.stop
+    if not (DATA / "ready").exists():
+        app._setup()
+    webview.start()
 
 def selftest():
     assert friendly("At minute 15 of 74") == ("Dubbing: minute 15 of 74", 100 * 15 / 74)
@@ -244,13 +265,26 @@ def selftest():
     assert friendly("  0%|    | 0.0/10") == (None, None)
     assert redact("key AIzaSyAbc_123 bad") == "key [key] bad"
     assert not verified(Path(__file__), "") and not verified(Path(__file__), "0" * 64)
+    assert step_of("At minute 0 of 74") == 1 and step_of("Joining and saving the movie") == 2 and step_of("x") is None
+    assert clock(10) == "1 min" and clock(5040) == "1 h 24 min"
+    film = {"format": {"duration": "600"}, "streams": [{"codec_type": "audio", "tags": {"language": "kor"}}]}
+    values, note = describe(film, 2e9, False)
+    assert values == ("10 min", "Korean", "No English", "≈ 33 min") and note.endswith("2.0 GB"), values
+    assert describe(film, 2e9, True)[0][2:] == ("English", "≈ 11 min")
+    a = App()
+    assert a.state()["screen"] == "start"
+    a._movie = "/x/film.mp4"
+    assert a.state()["screen"] == "ready" and a.state()["name"] == "film.mp4"
+    a._running, a._began = True, time.time()
+    a._progress("At minute 15 of 74")
+    assert a.state()["screen"] == "work" and a.state()["step"] == 1 and round(a.state()["percent"]) == 20
+    a._finish(1, "boom", "dub")
+    assert a.state()["screen"] == "ready" and "boom" in a.state()["status"]
+    a._result, a._began = "/x/out.mkv", time.time()
+    a._finish(0, "", "dub")
+    assert a.state()["done"] and a.state()["percent"] == 100
     print("selftest ok")
 
 if __name__ == "__main__":
     import sys
-    if "--selftest" in sys.argv:
-        selftest()
-    else:
-        root = tk.Tk()
-        App(root)
-        root.mainloop()
+    selftest() if "--selftest" in sys.argv else main()

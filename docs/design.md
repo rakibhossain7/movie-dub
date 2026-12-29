@@ -17,14 +17,14 @@ One window:
 
 First opening shows "Setting up, one time only" with progress (roughly 1 to 1.5 GB, from this Mac's measured sizes).
 **Settings** (change any time) has one choice, used only when a film has no English subtitles:
-- **Whisper (default):** free, open source, runs on the Mac, no key. Extra download of about 3 GB the first time it is needed.
+- **Whisper (default):** free, open source, runs on the Mac, no key. Extra download of about 1 GB the first time it is needed.
 - **Google Gemini:** not open source; needs the person's own key (stored in the Keychain) and internet; free tier has daily limits. The film's speech is sent to Google.
 
 The language is Python. Whisper translation quality is untested and gets compared with the film's subtitles before release.
 
 ## How it works
 - Same dubbing engine as today (`dub.py`), including the voice-matching and sound-placement fixes.
-- Window: Python's built-in Tk. No extra window library.
+- Window: pywebview (ui.html drawn by macOS WebKit, with blur). About 3 MB, fetched by uv on first run.
 - `Movie Dub.app` holds only our code and a launcher. On first opening it downloads `uv` (which brings Python and the libraries), ffmpeg, and the voice and speaker models. All versions are pinned.
 - Everything downloaded or produced goes in `~/Library/Application Support/MovieDub`. Nothing is written inside the app.
 - Working files are deleted after a successful dub. The dubbed film is saved next to the original.

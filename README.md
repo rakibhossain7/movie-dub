@@ -1,3 +1,5 @@
+<img src="docs/logo.png" alt="" width="96">
+
 # Movie Dub
 
 Adds an English dub track to a film on your Mac. Music and sound effects are kept, and the original sound stays
@@ -7,7 +9,7 @@ as a second track.
 
 ## You need
 - A Mac with an Apple chip (M1 or newer) and macOS 14 or newer
-- Internet for the first setup (about 1.5 GB; 3 GB more if you use Whisper)
+- Internet for the first setup (about 1.5 GB; 1 GB more if you use Whisper)
 - Free space of at least the film's size plus 3 GB
 - The free [VLC](https://www.videolan.org/) player
 
@@ -18,7 +20,7 @@ as a second track.
 4. Go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
 
 ## Use
-Choose a film, press **Test 10 minutes**, listen, then press **Whole movie**. A 74-minute film with subtitles took
+Choose a film, press **Try 10 minutes**, listen, then press **Dub this film**. A 74-minute film with subtitles took
 about 85 minutes on the test Mac. Keep it plugged in with the lid open.
 
 English subtitles (inside the film, or an `.srt` with the same name beside it) give the best result. Without them,
@@ -26,7 +28,7 @@ choose in **Settings**:
 - **Whisper** (default): free, open source, runs on your Mac.
 - **Google Gemini**: needs your own key; the film's speech is sent to Google; free use has daily limits.
 
-Voices are matched by the sound of each speaker. Some will be wrong.
+Voices are matched by the sound of each speaker, and a small model decides man or woman. Some will be wrong.
 
 ## Use it lawfully
 Only dub films you are allowed to use. Do not share dubbed copies of films you do not own the rights to.
@@ -36,6 +38,8 @@ Nothing below is included here; your Mac downloads it from its makers, under the
 
 | Part | Job |
 |---|---|
+| [pywebview](https://github.com/r0x0r/pywebview) and [PyObjC](https://github.com/ronaldoussoren/pyobjc) | draw the window (BSD / MIT) |
+| [voice-gender-classifier](https://github.com/JaesungHuh/voice-gender-classifier) | tells a man from a woman (MIT, 62 MB) |
 | [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) | English voices (uses eSpeak NG, GPL) |
 | [Demucs](https://github.com/adefossez/demucs) | separates speech. The licence of its trained model is **unclear** |
 | [WeSpeaker](https://github.com/wenet-e2e/wespeaker) via [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | tells speakers apart (credit: WeSpeaker authors) |

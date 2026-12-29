@@ -6,8 +6,9 @@ APP="dist/Movie Dub.app"
 rm -rf "$APP" dist/MovieDub.zip
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp mac/Info.plist "$APP/Contents/"
+cp mac/AppIcon.icns "$APP/Contents/Resources/"
 clang -arch arm64 -mmacosx-version-min=14.0 -O2 -o "$APP/Contents/MacOS/MovieDub" mac/launcher.c
-cp app.py dub.py whisper_lines.py mac/launch.sh LICENSE THIRD_PARTY.md "$(command -v uv)" "$APP/Contents/Resources/"
+cp app.py ui.html dub.py whisper_lines.py gender.py gender_model.py mac/launch.sh LICENSE THIRD_PARTY.md "$(command -v uv)" "$APP/Contents/Resources/"
 codesign --force --sign - "$APP/Contents/Resources/uv"
 codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
