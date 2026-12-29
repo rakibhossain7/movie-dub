@@ -8,6 +8,7 @@
 import getpass, hashlib, json, os, shutil, subprocess, sys, time, wave
 from pathlib import Path
 import numpy as np
+import keystore
 
 SR = 44100
 SAME_VOICE, CLEAR = 0.4, 1.0  # speaker similarity to merge; seconds a line needs to define a speaker
@@ -60,11 +61,11 @@ def write(path, audio, rate=SR):
 
 def save_json(path, data):
     tmp = Path(f"{path}.tmp")
-    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False))
+    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, path)
 
 def load_json(path, default):
-    return json.loads(path.read_text()) if path.exists() else default
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else default
 
 def rms(a):
     return float(np.sqrt(np.mean(a ** 2))) if len(a) else 0.0
@@ -124,8 +125,7 @@ def mix(original, background, vocals, lines):
 class Gemini:
     def __init__(self, work):
         from google import genai
-        saved = subprocess.run(["security", "find-generic-password", "-s", "movie-dub", "-a", "gemini", "-w"],
-                               capture_output=True, text=True).stdout.strip()
+        saved = keystore.load(DATA)
         if not (os.environ.get("GEMINI_API_KEY") or saved or sys.stdin.isatty()):
             sys.exit("Add your Gemini key in Settings first.")
         key = os.environ.get("GEMINI_API_KEY") or saved or getpass.getpass("Paste your Gemini API key (stays hidden): ").strip()
@@ -497,6 +497,8 @@ def whisper_lines(source, track, info, work):
     return load_json(out, [])
 
 def choose(script):
+    if sys.platform == "win32":  # no AppleScript; the window passes the film in
+        sys.exit("Usage: dub.py movie test|full [start]")
     return subprocess.run(["osascript", "-e", script], capture_output=True, text=True).stdout.rstrip("\n")
 
 def log_error(kind, error, tb):
@@ -611,7 +613,7 @@ def main():
     if os.environ.get("MOVIEDUB_APP"):
         shutil.rmtree(root, ignore_errors=True)  # the film is saved; drop the working files
         print(f"RESULT: {result}")
-    else:
+    elif sys.platform != "win32":
         subprocess.run(["open", "-a", "VLC", str(result)])
 
 def report(gemini, began):

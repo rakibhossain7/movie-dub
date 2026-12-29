@@ -7,6 +7,9 @@ as a second track.
 
 **Early version. Tested on one Mac only.**
 
+**Windows: untested on a real PC.** It is checked only on GitHub's Windows servers; nobody has
+tried it on a real computer yet. There is no Windows download yet; see [Windows](#windows).
+
 ## You need
 - A Mac with an Apple chip (M1 or newer) and macOS 14 or newer
 - Internet for the first setup (about 1.5 GB; 1 GB more if you use Whisper)
@@ -30,6 +33,21 @@ choose in **Settings**:
 
 Voices are matched by the sound of each speaker, and a small model decides man or woman. Some will be wrong.
 
+## Windows
+Untested on a real PC. Needs 64-bit Windows 10 or 11, the same internet and disk space as above (Whisper is 3 GB
+here, not 1), [VLC](https://www.videolan.org/), Microsoft's WebView2 (already on most PCs) and the
+[Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). It runs on the processor, not the
+graphics card, so expect it to be slow, above all without subtitles.
+
+1. In a copy of this code, run `powershell -ExecutionPolicy Bypass -File windows\build.ps1`.
+2. Unzip `dist\MovieDub-Windows.zip` and double-click **Install Movie Dub.cmd**. If Windows warns you, choose
+   **More info**, then **Run anyway**.
+3. Open **Movie Dub** from the Desktop or the Start menu.
+
+It installs to `%LOCALAPPDATA%\Programs\MovieDub` and keeps downloads in `%LOCALAPPDATA%\MovieDub`. To remove it,
+delete both folders and the two shortcuts.
+The `uv` tool also keeps a small cache in `%LOCALAPPDATA%\uv` and `%APPDATA%\uv`.
+
 ## Use it lawfully
 Only dub films you are allowed to use. Do not share dubbed copies of films you do not own the rights to.
 
@@ -44,8 +62,8 @@ classifier's model code is included here (see [THIRD_PARTY.md](THIRD_PARTY.md));
 | [Kokoro](https://github.com/thewh1teagle/kokoro-onnx) | English voices (uses eSpeak NG, GPL) |
 | [Demucs](https://github.com/adefossez/demucs) | separates speech. The licence of its trained model is **unclear** |
 | [WeSpeaker](https://github.com/wenet-e2e/wespeaker) via [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | tells speakers apart (credit: WeSpeaker authors) |
-| [mlx-whisper](https://github.com/ml-explore/mlx-examples) | optional translation |
-| [FFmpeg](https://ffmpeg.org) build by [Martin Riedl](https://ffmpeg.martin-riedl.de) | reads and writes video |
+| [mlx-whisper](https://github.com/ml-explore/mlx-examples) (Mac) or [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (Windows) | optional translation |
+| [FFmpeg](https://ffmpeg.org) build by [Martin Riedl](https://ffmpeg.martin-riedl.de) (Mac) or [Gyan Doshi](https://www.gyan.dev/ffmpeg/builds/) (Windows) | reads and writes video |
 
 The app includes [uv](https://github.com/astral-sh/uv) (MIT / Apache-2.0). The MIT licence here covers this
 project's own code only.

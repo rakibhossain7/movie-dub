@@ -5,15 +5,43 @@
 # exclude-newer = "2026-12-24T00:00:00Z"
 # ///
 """The Movie Dub window. The dubbing itself is dub.py, run as a separate process."""
-import hashlib, json, os, queue, re, signal, subprocess, threading, time, zipfile
+import hashlib, json, os, queue, re, signal, subprocess, sys, threading, time, zipfile
 from pathlib import Path
+import keystore
 
 HERE = Path(__file__).parent
-DATA = Path(os.environ.get("MOVIEDUB_HOME") or Path.home() / "Library/Application Support/MovieDub")
+WINDOWS = sys.platform == "win32"
+EXE = ".exe" if WINDOWS else ""
+DATA = Path(os.environ.get("MOVIEDUB_HOME") or
+            (Path(os.environ["LOCALAPPDATA"]) / "MovieDub" if WINDOWS
+             else Path.home() / "Library/Application Support/MovieDub"))
 UV = os.environ.get("UV") or "uv"
-BASE = "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/"
-SHA256 = {"ffmpeg": "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1",
-          "ffprobe": "6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd"}
+# name -> (address, expected SHA-256, programs inside)
+if WINDOWS:
+    UV = str(HERE / "uv.exe") if (HERE / "uv.exe").exists() else UV
+    FFMPEG = {"ffmpeg.zip": ("https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+                             "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+                             ("ffmpeg.exe", "ffprobe.exe"))}
+else:
+    BASE = "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/"
+    FFMPEG = {f"{name}.zip": (BASE + f"{name}.zip", digest, (name,)) for name, digest in (
+        ("ffmpeg", "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1"),
+        ("ffprobe", "6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd"))}
+# no console window flashing up for each tool
+QUIET = {"creationflags": subprocess.CREATE_NO_WINDOW} if WINDOWS else {}
+
+def windows_env():
+    """What mac/launch.sh sets on a Mac: everything downloaded stays in DATA."""
+    for name, folder in (("UV_CACHE_DIR", "uv/cache"), ("UV_PYTHON_INSTALL_DIR", "uv/python"),
+                         ("UV_TOOL_DIR", "uv/tools"), ("TORCH_HOME", "torch"), ("HF_HOME", "huggingface")):
+        os.environ.setdefault(name, str(DATA / folder))
+    os.environ.update(UV_PYTHON_PREFERENCE="only-managed", PYTHONUTF8="1",
+                      PATH=str(DATA / "bin") + os.pathsep + os.environ["PATH"])
+
+def stay_awake(on):
+    """Windows only; a Mac uses caffeinate. Applies to the calling thread."""
+    import ctypes
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000)
 
 def settings():
     try:
@@ -24,9 +52,7 @@ def settings():
 def save_key(key):
     if not re.fullmatch(r"[\w.\-]+", key):
         raise ValueError("That does not look like a Gemini key.")
-    # through stdin, so the key never appears in the process list
-    subprocess.run(["security", "-i"], input=f'add-generic-password -U -s movie-dub -a gemini -w "{key}"\n',
-                   text=True, capture_output=True, check=True)
+    keystore.save(key, DATA)
 
 def redact(text):
     return re.sub(r"AIza[\w-]+|AQ\.[\w-]+", "[key]", text)
@@ -115,8 +141,9 @@ class App:
         self._values, self._note = None, "Reading the film…"
         def target():
             try:
-                out = subprocess.run([str(DATA / "bin" / "ffprobe"), "-v", "error", "-show_streams", "-show_format",
-                                      "-of", "json", path], capture_output=True, text=True, check=True).stdout
+                out = subprocess.run([str(DATA / "bin" / f"ffprobe{EXE}"), "-v", "error", "-show_streams",
+                                      "-show_format", "-of", "json", path], capture_output=True, encoding="utf-8",
+                                     check=True, **QUIET).stdout
                 film = Path(path)
                 found = describe(json.loads(out), film.stat().st_size, film.with_suffix(".srt").exists())
             except (OSError, ValueError, subprocess.CalledProcessError):
@@ -128,19 +155,26 @@ class App:
     def _spawn(self, args, log):
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "MOVIEDUB_APP": "1", "MOVIEDUB_HOME": str(DATA),
                "DUB_TRANSLATOR": settings()["translator"]}
-        self._proc = subprocess.Popen(["caffeinate", "-i", UV, "run", "--script", str(HERE / "dub.py"), *args],
-                                     env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                     stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)
-        last = ""
-        for line in self._proc.stdout:  # text mode also splits progress bars at \r
-            line = redact(line.rstrip())
-            log.write(line + "\n")
-            if line.startswith("RESULT: "):
-                self._result = line[8:]
-            elif line:
-                last = line
-                self._progress(line)
-        return self._proc.wait(), last
+        command = [UV, "run", "--script", str(HERE / "dub.py"), *args]
+        if WINDOWS:
+            stay_awake(True)
+        try:
+            self._proc = subprocess.Popen(command if WINDOWS else ["caffeinate", "-i", *command], env=env,
+                                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                          encoding="utf-8", errors="replace", start_new_session=True, **QUIET)
+            last = ""
+            for line in self._proc.stdout:  # text mode also splits progress bars at \r
+                line = redact(line.rstrip())
+                log.write(line + "\n")
+                if line.startswith("RESULT: "):
+                    self._result = line[8:]
+                elif line:
+                    last = line
+                    self._progress(line)
+            return self._proc.wait(), last
+        finally:
+            if WINDOWS:
+                stay_awake(False)
 
     def _progress(self, line):
         message, percent = friendly(line)
@@ -157,7 +191,7 @@ class App:
         """Run job(log) off the window's thread and report back."""
         def target():
             DATA.mkdir(parents=True, exist_ok=True)
-            with open(DATA / "app.log", "w", buffering=1) as log:
+            with open(DATA / "app.log", "w", buffering=1, encoding="utf-8") as log:
                 try:
                     code, last = job(log)
                 except Exception as e:
@@ -188,16 +222,19 @@ class App:
         def job(log):
             tools = DATA / "bin"
             tools.mkdir(exist_ok=True)
-            for name, digest in SHA256.items():
-                self._progress(f"Downloading {name}")
-                z = tools / f"{name}.zip"
-                subprocess.run(["curl", "-fsSL", "-o", str(z), BASE + z.name], check=True)
+            for name, (url, digest, programs) in FFMPEG.items():
+                self._progress(f"Downloading {name[:-4]}")
+                z = tools / name
+                subprocess.run(["curl", "-fsSL", "-o", str(z), url], check=True, **QUIET)
                 if not verified(z, digest):
                     z.unlink()
-                    raise RuntimeError(f"The {name} download does not match its expected contents.")
+                    raise RuntimeError(f"The {name[:-4]} download does not match its expected contents.")
                 with zipfile.ZipFile(z) as archive:
-                    archive.extract(name, tools)
-                (tools / name).chmod(0o755)
+                    for member in archive.namelist():
+                        program = member.rsplit("/", 1)[-1]
+                        if program in programs:
+                            (tools / program).write_bytes(archive.read(member))
+                            (tools / program).chmod(0o755)
                 z.unlink()
             return self._spawn(["--setup"], log)
         self._work(job, "setup")
@@ -224,17 +261,30 @@ class App:
     def stop(self):
         if self._proc and self._proc.poll() is None:
             self._stopped = True
-            os.killpg(self._proc.pid, signal.SIGTERM)  # the engine and everything it started
+            if WINDOWS:  # /T: the engine and everything it started
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(self._proc.pid)], capture_output=True, **QUIET)
+            else:
+                os.killpg(self._proc.pid, signal.SIGTERM)  # the engine and everything it started
 
     def play(self):
-        if not Path("/Applications/VLC.app").exists():
+        if WINDOWS:
+            places = [Path(os.environ[v]) / "VideoLAN/VLC/vlc.exe"
+                      for v in ("ProgramFiles", "ProgramFiles(x86)") if v in os.environ]
+            vlc = next((p for p in places if p.exists()), None)
+        else:
+            vlc = Path("/Applications/VLC.app").exists()
+        if not vlc:
             self._status = "Install the free VLC player from videolan.org to watch the film."
         elif self._result:
-            subprocess.run(["open", "-a", "VLC", self._result])
+            if WINDOWS:
+                subprocess.Popen([str(vlc), self._result])
+            else:
+                subprocess.run(["open", "-a", "VLC", self._result])
 
     def reveal(self):
         if self._result:
-            subprocess.run(["open", "-R", self._result])
+            subprocess.run(["explorer", "/select,", os.path.normpath(self._result)] if WINDOWS
+                           else ["open", "-R", self._result])
 
     def translator(self):
         return settings()["translator"]
@@ -246,22 +296,29 @@ class App:
                 save_key(key.strip())
         except ValueError as e:
             return str(e)
-        except subprocess.CalledProcessError:
+        except (OSError, subprocess.CalledProcessError):
             return "Could not save the key."
         DATA.mkdir(parents=True, exist_ok=True)
         (DATA / "settings.json").write_text(json.dumps({"translator": "gemini" if translator == "gemini" else "whisper"}))
         return ""
 
 def main():
+    if WINDOWS:
+        windows_env()
+        if sys.stderr is None:  # started from the shortcut: keep errors somewhere
+            DATA.mkdir(parents=True, exist_ok=True)
+            sys.stdout = sys.stderr = open(DATA / "launch.log", "w", buffering=1, encoding="utf-8")
     import webview
-    from AppKit import NSApplication, NSImage
-    icon = HERE / "AppIcon.icns"
-    if icon.exists():  # the window belongs to Python, so the Dock needs telling
-        NSApplication.sharedApplication().setApplicationIconImage_(
-            NSImage.alloc().initWithContentsOfFile_(str(icon)))
+    if not WINDOWS:
+        from AppKit import NSApplication, NSImage
+        icon = HERE / "AppIcon.icns"
+        if icon.exists():  # the window belongs to Python, so the Dock needs telling
+            NSApplication.sharedApplication().setApplicationIconImage_(
+                NSImage.alloc().initWithContentsOfFile_(str(icon)))
     app = App()
-    app._window = webview.create_window("Movie Dub", str(HERE / "ui.html"), js_api=app, width=640, height=540,
-                                        resizable=False, transparent=True, vibrancy=True)
+    app._window = webview.create_window("Movie Dub", str(HERE / "ui.html"), js_api=app, width=640,
+                                        height=580 if WINDOWS else 540,  # Windows counts the title bar
+                                        resizable=False, transparent=not WINDOWS, vibrancy=not WINDOWS)
     app._window.events.closing += app.stop
     if not (DATA / "ready").exists():
         app._setup()
@@ -298,8 +355,13 @@ def selftest():
     a._setup = lambda: ran.append(1)
     a.dub("full", "0")
     assert ran and not a._running, "a missing setup runs again before dubbing"
+    if WINDOWS:
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            keystore.save("AIzaTest-key.1", folder)
+            assert keystore.load(folder) == "AIzaTest-key.1" and keystore.load(folder + "/none") == ""
+            assert b"AIzaTest" not in (Path(folder) / "gemini.key").read_bytes()
     print("selftest ok")
 
 if __name__ == "__main__":
-    import sys
     selftest() if "--selftest" in sys.argv else main()

@@ -1,0 +1,64 @@
+name: Windows
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: powershell
+        run: .\windows\build.ps1
+      - name: Install from the zip
+        shell: powershell
+        run: |
+          Expand-Archive dist\MovieDub-Windows.zip "$env:RUNNER_TEMP\unzipped"
+          & "$env:RUNNER_TEMP\unzipped\MovieDub\install.ps1"
+      - name: Self-tests
+        shell: powershell
+        run: |
+          $uv = "$env:LOCALAPPDATA\Programs\MovieDub\uv.exe"
+          foreach ($test in @("app.py --selftest", "dub.py --selftest", "test_whisper_lines.py")) {
+            $script, $flag = $test.Split(" ")
+            & $uv run --python-preference only-managed --script $script $flag
+            if ($LASTEXITCODE) { throw "$test failed" }
+          }
+      - name: Real setup, dub and Stop
+        shell: powershell
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\MovieDub"
+          & "$app\uv.exe" run --python-preference only-managed --python 3.11 --no-project windows\smoke.py $app
+          if ($LASTEXITCODE) { throw "smoke test failed" }
+      - name: Open the window from the shortcut and take a picture
+        shell: powershell
+        run: |
+          Start-Process "$([Environment]::GetFolderPath('Desktop'))\Movie Dub.lnk"
+          $window = $null
+          foreach ($i in 1..60) {
+            Start-Sleep 3
+            $window = Get-Process | Where-Object { $_.MainWindowTitle -eq "Movie Dub" }
+            if ($window) { break }
+          }
+          Start-Sleep 10
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+          $picture.Save("$pwd\window.png")
+          if (-not $window) { throw "The window did not open." }
+      - name: Collect logs
+        if: always()
+        shell: powershell
+        run: Copy-Item "$env:LOCALAPPDATA\MovieDub\*.log" . -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-check
+          path: |
+            window.png
+            *.log
+          if-no-files-found: ignore

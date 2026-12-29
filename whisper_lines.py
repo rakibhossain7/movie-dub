@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11,<3.13"
-# dependencies = ["mlx-whisper"]
+# dependencies = ["mlx-whisper; sys_platform == 'darwin'", "faster-whisper; sys_platform == 'win32'"]
 # [tool.uv]
 # exclude-newer = "2026-12-24T00:00:00Z"
 # ///
@@ -19,18 +19,30 @@ def clean(segments, duration):
             last = key
     return lines
 
-def main():
+def listen_windows(audio, language):
+    from faster_whisper import WhisperModel
+    # shortcut: CPU only, so it runs on any PC; add CUDA if someone with a GPU finds it too slow
+    model = WhisperModel("large-v3", device="cpu", compute_type="int8")
+    found, _ = model.transcribe(audio, task="translate", language=language or None, beam_size=1,
+                                condition_on_previous_text=False)
+    return [{"start": s.start, "end": s.end, "text": s.text} for s in found]
+
+def listen_mac(audio, language):
     import mlx_whisper
     from huggingface_hub import snapshot_download
-    audio, out, language = sys.argv[1], sys.argv[2], (sys.argv[3:] or [""])[0]
     # the repo holds the same 1 GB of weights twice; fetch one copy
     model = snapshot_download("mlx-community/whisper-large-v3-mlx-4bit", ignore_patterns=["model.safetensors"])
     found = mlx_whisper.transcribe(audio, path_or_hf_repo=model, task="translate",
                                    condition_on_previous_text=False, **({"language": language} if language else {}))
+    return found["segments"]
+
+def main():
+    audio, out, language = sys.argv[1], sys.argv[2], (sys.argv[3:] or [""])[0]
+    segments = (listen_windows if sys.platform == "win32" else listen_mac)(audio, language)
     with wave.open(audio) as w:
         duration = w.getnframes() / w.getframerate()
-    with open(out + ".tmp", "w") as f:
-        json.dump(clean(found["segments"], duration), f, ensure_ascii=False)
+    with open(out + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(clean(segments, duration), f, ensure_ascii=False)
     os.replace(out + ".tmp", out)
 
 if __name__ == "__main__":
