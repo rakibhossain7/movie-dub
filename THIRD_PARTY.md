@@ -1,6 +1,6 @@
 # Software shipped inside the app
 
-The released app includes one program made by others: **uv**, by Astral Software Inc.
+The released app includes work made by others. First, the program **uv**, by Astral Software Inc.
 (https://github.com/astral-sh/uv), dual-licensed MIT or Apache-2.0. It is used here under the MIT licence:
 
 > MIT License
@@ -22,10 +22,12 @@ The released app includes one program made by others: **uv**, by Astral Software
 > DEALINGS IN THE SOFTWARE.
 
 The app also includes the model code from **voice-gender-classifier**
-(https://github.com/JaesungHuh/voice-gender-classifier), under the MIT licence:
+(https://github.com/JaesungHuh/voice-gender-classifier), under the MIT licence. That code is
+itself based on **ECAPA-TDNN** by Tao Ruijie (https://github.com/TaoRuijie/ECAPA-TDNN), also MIT:
 
 > MIT License
 >
+> Copyright (c) 2022 Tao Ruijie
 > Copyright (c) 2024 jaesunghuh
 >
 > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated

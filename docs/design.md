@@ -25,7 +25,7 @@ The language is Python. Whisper translation quality is untested and gets compare
 ## How it works
 - Same dubbing engine as today (`dub.py`), including the voice-matching and sound-placement fixes.
 - Window: pywebview (ui.html drawn by macOS WebKit, with blur). About 3 MB, fetched by uv on first run.
-- `Movie Dub.app` holds only our code and a launcher. On first opening it downloads `uv` (which brings Python and the libraries), ffmpeg, and the voice and speaker models. All versions are pinned.
+- `Movie Dub.app` holds our code, a launcher and `uv`. On first opening `uv` downloads Python and the libraries, then the app gets ffmpeg and the voice and speaker models. All versions are pinned.
 - Everything downloaded or produced goes in `~/Library/Application Support/MovieDub`. Nothing is written inside the app.
 - Working files are deleted after a successful dub. The dubbed film is saved next to the original.
 - The Mac is kept from idle-sleeping while dubbing.

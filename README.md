@@ -34,7 +34,8 @@ Voices are matched by the sound of each speaker, and a small model decides man o
 Only dub films you are allowed to use. Do not share dubbed copies of films you do not own the rights to.
 
 ## What it downloads
-Nothing below is included here; your Mac downloads it from its makers, under their own licences.
+Your Mac downloads these from their makers, under their own licences. The one exception: the man/woman
+classifier's model code is included here (see [THIRD_PARTY.md](THIRD_PARTY.md)); only its weights are downloaded.
 
 | Part | Job |
 |---|---|
