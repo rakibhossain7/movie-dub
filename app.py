@@ -104,6 +104,17 @@ def describe(info, size, sidecar):
             else "No English subtitles, so it translates first. That takes longer.")
     return values, f"{note}  {size / 1e9:.1f} GB"
 
+NO_VLC = "Install the free VLC player from videolan.org to watch the film."
+
+def find_vlc():
+    """Where VLC is installed, or None."""
+    if WINDOWS:
+        places = [Path(os.environ[v]) / "VideoLAN/VLC/vlc.exe"
+                  for v in ("ProgramFiles", "ProgramFiles(x86)") if v in os.environ]
+    else:
+        places = [Path("/Applications/VLC.app"), Path.home() / "Applications/VLC.app"]
+    return next((p for p in places if p.exists()), None)
+
 class App:
     """What the window can ask for. ui.html reads state() a few times a second and draws it."""
     # names start with _ so pywebview does not expose them to the page
@@ -123,9 +134,10 @@ class App:
                 if self._percent > percent:  # pace since the first part, so resumed parts do not flatter it
                     left = (time.time() - when) * (100 - self._percent) / (self._percent - percent)
                     timing += f"  ·  about {clock(left)} left"
+        status = self._status or (NO_VLC if screen == "ready" and not find_vlc() else "")  # say it before the long wait
         return {"screen": screen, "done": bool(self._result) and not self._running,
                 "name": Path(self._movie).name if self._movie else "", "tiles": self._values, "note": self._note,
-                "status": self._status, "percent": self._percent, "step": self._step, "timing": timing}
+                "status": status, "percent": self._percent, "step": self._step, "timing": timing}
 
     def choose(self):
         if self._running:
@@ -267,14 +279,9 @@ class App:
                 os.killpg(self._proc.pid, signal.SIGTERM)  # the engine and everything it started
 
     def play(self):
-        if WINDOWS:
-            places = [Path(os.environ[v]) / "VideoLAN/VLC/vlc.exe"
-                      for v in ("ProgramFiles", "ProgramFiles(x86)") if v in os.environ]
-            vlc = next((p for p in places if p.exists()), None)
-        else:
-            vlc = Path("/Applications/VLC.app").exists()
+        vlc = find_vlc()
         if not vlc:
-            self._status = "Install the free VLC player from videolan.org to watch the film."
+            self._status = NO_VLC
         elif self._result:
             if WINDOWS:
                 subprocess.Popen([str(vlc), self._result])
@@ -350,7 +357,13 @@ def selftest():
     assert a.state()["done"] and a.state()["percent"] == 100
     a.back()
     assert a.state()["screen"] == "ready"
-    global DATA
+    global DATA, find_vlc
+    real, find_vlc = find_vlc, lambda: None
+    a._status = ""
+    assert a.state()["screen"] == "ready" and a.state()["status"] == NO_VLC
+    find_vlc = lambda: Path("vlc")
+    assert a.state()["status"] == ""
+    find_vlc = real
     DATA, ran = Path("/nonexistent"), []
     a._setup = lambda: ran.append(1)
     a.dub("full", "0")
