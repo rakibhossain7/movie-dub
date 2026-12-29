@@ -1,0 +1,62 @@
+name: Clean Mac
+on:
+  workflow_dispatch:
+  push:
+    paths: [mac/smoke.py, .github/workflows/mac.yml]
+permissions:
+  contents: read
+jobs:
+  fresh-install:
+    runs-on: macos-14  # the oldest macOS the app claims to support
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Remove developer tools, which a normal Mac does not have
+        run: |
+          sudo xcode-select --reset
+          for x in /Applications/Xcode*.app /Library/Developer/CommandLineTools; do sudo rm -rf "$x"; done
+          sudo rm -rf /opt/homebrew
+          ! xcrun --find clang
+      - name: Install the released app
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/MovieDub.zip" https://github.com/rakibhossain7/movie-dub/releases/download/v0.1.0/MovieDub.zip
+          ditto -x -k "$RUNNER_TEMP/MovieDub.zip" /Applications
+      - name: First launch sets everything up
+        run: |
+          DATA="$HOME/Library/Application Support/MovieDub"
+          "/Applications/Movie Dub.app/Contents/MacOS/MovieDub" & app=$!
+          began=$SECONDS
+          until [ -f "$DATA/ready" ]; do
+            sleep 10
+            kill -0 $app || { cat "$DATA/launch.log" "$DATA/app.log"; exit 1; }
+            if [ $((SECONDS - began)) -gt 2400 ] || grep -q "Traceback\|Something went wrong" "$DATA/launch.log" "$DATA/app.log" 2>/dev/null; then
+              cat "$DATA/launch.log" "$DATA/app.log"; screencapture -x window.png || true; exit 1
+            fi
+          done
+          echo "first setup took $((SECONDS - began)) s"
+          du -sh "$DATA"
+          screencapture -x window.png || true
+          kill $app
+      - name: Dub with subtitles, then Stop
+        run: &dub |
+          DATA="$HOME/Library/Application Support/MovieDub"
+          RES="/Applications/Movie Dub.app/Contents/Resources"
+          export MOVIEDUB_HOME="$DATA" UV="$RES/uv" PATH="$DATA/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+          export UV_CACHE_DIR="$DATA/uv/cache" UV_PYTHON_INSTALL_DIR="$DATA/uv/python" UV_TOOL_DIR="$DATA/uv/tools"
+          export UV_PYTHON_PREFERENCE=only-managed TORCH_HOME="$DATA/torch" HF_HOME="$DATA/huggingface"
+          "$UV" run --python 3.11 --no-project mac/smoke.py "$RES" "${MODE:-srt}"
+      - name: Dub without subtitles, using Whisper
+        env:
+          MODE: whisper
+        run: *dub
+      - name: Collect logs
+        if: always()
+        run: cp "$HOME/Library/Application Support/MovieDub/"*.log . || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-check
+          path: |
+            window.png
+            *.log
+          if-no-files-found: ignore
