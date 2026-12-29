@@ -79,6 +79,7 @@
   <div class="steps"><span>Read the film</span><span>Dub</span><span>Save</span></div>
   <div class="row" id="running"><button data-do="stop"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Stop</button></div>
   <div class="row" id="done">
+    <button data-do="back"><svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Back to this film</button>
     <button class="primary" data-do="play"><svg viewBox="0 0 24 24"><path d="M7 4.500l12 7.500-12 7.500z"/></svg>Play film</button>
     <button data-do="reveal"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Show in Finder</button>
     <button data-do="choose"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Dub another</button>
@@ -96,8 +97,8 @@
     <input type="password" id="key" placeholder="Gemini key (empty keeps the saved one)" aria-label="Gemini key">
     <p id="problem" style="margin-top:8px"></p>
     <div class="row" style="justify-content:flex-end">
-      <button value="cancel">Cancel</button>
-      <button type="button" class="primary" id="save"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>Save</button>
+      <button type="button" id="cancel">Cancel</button>
+      <button class="primary" id="save"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>Save</button>
     </div>
   </form>
 </dialog>
@@ -138,7 +139,9 @@ window.addEventListener("pywebviewready", () => {
     $("#key").value = $("#problem").textContent = "";
     $("#settings").showModal();
   };
-  $("#save").onclick = async () => {
+  $("#cancel").onclick = () => $("#settings").close();
+  $("#settings form").onsubmit = async e => {  // Enter in the key field saves too
+    e.preventDefault();
     const problem = await api().save($("input[name=t]:checked").value, $("#key").value);
     $("#problem").textContent = problem;
     if (!problem) $("#settings").close();

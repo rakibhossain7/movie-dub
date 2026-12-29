@@ -202,12 +202,20 @@ class App:
             return self._spawn(["--setup"], log)
         self._work(job, "setup")
 
+    def back(self):
+        """From a finished run to the Ready screen, for example from the test to the whole film."""
+        if not self._running:
+            self._result, self._status = None, ""
+
     def dub(self, mode, start):
         start = start.strip() or "0"
         if self._running or not self._movie:
             return
         if mode not in ("test", "full") or not re.fullmatch(r"(\d+:){0,2}\d+", start):
             self._status = "Start time should look like 00:12:00."
+            return
+        if not (DATA / "ready").exists():  # setup failed or was stopped: run it again first
+            self._setup()
             return
         self._result = self._percent = self._first = self._took = None
         self._began, self._step, self._status = time.time(), 0, "Starting…"
@@ -283,6 +291,13 @@ def selftest():
     a._result, a._began = "/x/out.mkv", time.time()
     a._finish(0, "", "dub")
     assert a.state()["done"] and a.state()["percent"] == 100
+    a.back()
+    assert a.state()["screen"] == "ready"
+    global DATA
+    DATA, ran = Path("/nonexistent"), []
+    a._setup = lambda: ran.append(1)
+    a.dub("full", "0")
+    assert ran and not a._running, "a missing setup runs again before dubbing"
     print("selftest ok")
 
 if __name__ == "__main__":
