@@ -1,8 +1,6 @@
 name: Clean Mac
 on:
-  workflow_dispatch:
-  push:
-    paths: [mac/smoke.py, .github/workflows/mac.yml]
+  workflow_dispatch:  # by hand only
 permissions:
   contents: read
 jobs:
