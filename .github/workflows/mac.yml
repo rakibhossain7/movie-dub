@@ -19,7 +19,7 @@ jobs:
           ! xcrun --find clang
       - name: Install the released app
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/MovieDub.zip" https://github.com/rakibhossain7/movie-dub/releases/download/v0.1.0/MovieDub.zip
+          curl -fsSL -o "$RUNNER_TEMP/MovieDub.zip" https://github.com/rakibhossain7/movie-dub/releases/latest/download/MovieDub.zip
           ditto -x -k "$RUNNER_TEMP/MovieDub.zip" /Applications
       - name: First launch sets everything up
         run: |

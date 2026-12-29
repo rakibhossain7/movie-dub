@@ -13,7 +13,7 @@ tried it on a real computer yet. There is no Windows download yet; see [Windows]
 ## You need
 - A Mac with an Apple chip (M1 or newer) and macOS 14 or newer
 - Internet for the first setup (about 1.5 GB; 1 GB more if you use Whisper)
-- Free space of at least the film's size plus 3 GB
+- About 2.5 GB of disk for the setup (3.5 GB with Whisper), plus free space of at least the film's size plus 3 GB
 - The free [VLC](https://www.videolan.org/) player
 
 ## Install
