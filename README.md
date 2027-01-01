@@ -2,13 +2,30 @@
 
 # Movie Dub
 
+**English voices for your films.** Free and open source.
+
 Adds an English dub track to a film on your Mac. Music and sound effects are kept, and the original sound stays
 as a second track.
 
-**Early version. Tested on one Mac only.**
+**[Download for Mac](https://github.com/rakibhossain7/movie-dub/releases/latest)** (Apple chip, macOS 14 or newer)
+
+[<img src="docs/promo.jpg" alt="Watch the 54 second Movie Dub promo video" width="480">](docs/promo.mp4)
+
+*Click to watch the 54 second video.*
+
+<img src="docs/screenshot.png" alt="Movie Dub with a film chosen, showing its length, language, subtitles and time needed" width="480">
+
+*The app's window, with a made-up film.*
+
+**Early version.** The released app passed a basic automated test on a fresh macOS 15 cloud machine (first setup,
+dubbing with and without subtitles, Stop). Apart from that it has been used on one Mac only.
 
 **Windows: untested on a real PC.** It is checked only on GitHub's Windows servers; nobody has
 tried it on a real computer yet. There is no Windows download yet; see [Windows](#windows).
+
+## Why I made it
+I wanted to watch a Korean series, but I found no dub in a language I wanted to listen to, and I don't enjoy reading
+subtitles all the way through. So I tried to solve it.
 
 ## You need
 - A Mac with an Apple chip (M1 or newer) and macOS 14 or newer
@@ -67,6 +84,13 @@ classifier's model code is included here (see [THIRD_PARTY.md](THIRD_PARTY.md));
 
 The app includes [uv](https://github.com/astral-sh/uv) (MIT / Apache-2.0). The MIT licence here covers this
 project's own code only.
+
+## Thanks
+[VLC](https://www.videolan.org/) by VideoLAN, and the makers of every part listed above. Movie Dub is a personal
+project, not connected with or endorsed by any of them.
+
+## Feedback
+Tried it? [Open an issue](https://github.com/rakibhossain7/movie-dub/issues) and say what worked and what did not.
 
 ## Licence
 [MIT](LICENSE) for this project's code. See [THIRD_PARTY.md](THIRD_PARTY.md) for what ships with the app.
